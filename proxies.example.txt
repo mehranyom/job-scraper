@@ -1,0 +1,7 @@
+# Copy this file to proxies.txt and put one proxy per line.
+# The script uses proxies.txt automatically when it exists.
+# Format: user:password@host:port   (http:// is assumed)
+# Add a line with just "localhost" to also use your own connection in the rotation.
+#
+# user123:secret@proxy.example.com:8000
+# user123:secret@proxy.example.com:8001

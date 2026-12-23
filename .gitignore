@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+logs/
+proxies.txt
+jobs.csv
+new/
+.scrape.lock
+.DS_Store
