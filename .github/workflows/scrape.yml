@@ -7,6 +7,9 @@ on:
       hours_old:
         description: "Only postings from the last N hours"
         default: "3"
+      linkedin_results:
+        description: "LinkedIn results per combined search (use 100 for a backfill)"
+        default: "20"
   # Backup in case cron-job.org is down: GitHub's own hourly schedule (often late).
   schedule:
     - cron: "17 * * * *"
@@ -42,12 +45,14 @@ jobs:
         env:
           PROXIES: ${{ secrets.PROXIES }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        # Glassdoor is left out: it blocks GitHub's servers and only repeats Indeed's postings.
         run: >
           python scrape_jobs.py
           --out data/jobs.csv
           --new-out data/new
           --hours-old ${{ inputs.hours_old || '3' }}
-          --linkedin-results 20
+          --linkedin-results ${{ inputs.linkedin_results || '20' }}
+          --sites linkedin indeed
 
       - name: Save jobs.csv to the data repo
         working-directory: data

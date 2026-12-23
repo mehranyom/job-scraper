@@ -1,0 +1,68 @@
+name: scrape
+
+on:
+  # cron-job.org calls this every 30 minutes (on time, unlike GitHub's own schedule).
+  workflow_dispatch:
+    inputs:
+      hours_old:
+        description: "Only postings from the last N hours"
+        default: "3"
+      linkedin_results:
+        description: "LinkedIn results per combined search (use 100 for a backfill)"
+        default: "20"
+  # Backup in case cron-job.org is down: GitHub's own hourly schedule (often late).
+  schedule:
+    - cron: "17 * * * *"
+
+# Never run two scrapes at once.
+concurrency:
+  group: scrape
+  cancel-in-progress: false
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Get the private data repo (jobs.csv)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.DATA_REPO }}
+          token: ${{ secrets.DATA_REPO_TOKEN }}
+          path: data
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Scrape
+        env:
+          PROXIES: ${{ secrets.PROXIES }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        # Glassdoor is left out: it blocks GitHub's servers and only repeats Indeed's postings.
+        run: >
+          python scrape_jobs.py
+          --out data/jobs.csv
+          --new-out data/new
+          --hours-old ${{ inputs.hours_old || '3' }}
+          --linkedin-results ${{ inputs.linkedin_results || '20' }}
+          --sites linkedin indeed
+
+      - name: Save jobs.csv to the data repo
+        working-directory: data
+        run: |
+          git config user.name "job-scraper-bot"
+          git config user.email "job-scraper-bot@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Nothing new."
+          else
+            git commit -q -m "jobs $(date -u +%F_%H%M)"
+            git push -q
+          fi

@@ -403,8 +403,9 @@ def fetch_linkedin_details(df: pd.DataFrame, limit: int) -> pd.DataFrame:
     ][:limit]
     if len(todo) == 0:
         return df
-    print(f"\nFetching {len(todo)} LinkedIn descriptions (about 1 min to cool down, then "
-          f"{len(todo) * sum(PAUSE_LINKEDIN_DETAIL) // 2 // 60 + 1} min)")
+    print(f"\nFetching {len(todo)} LinkedIn descriptions (about "
+          + ("" if PROXIES else "1 min to cool down, then ")
+          + f"{len(todo) * sum(PAUSE_LINKEDIN_DETAIL) // 2 // 60 + 1} min)")
     # Give LinkedIn a minute to cool down after the searches (not needed with proxies).
     if not PROXIES:
         time.sleep(60)
