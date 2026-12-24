@@ -107,16 +107,35 @@ def call_model(description: str, title: str, company: str, token: str, model: st
     }
     headers = {
         "Authorization": f"Bearer {token}",
-        "Accept": "application/vnd.github+json",
+        "Accept": "application/json",
         "Content-Type": "application/json",
-        "X-GitHub-Api-Version": "2022-11-28",
     }
     r = requests.post(ENDPOINT, headers=headers, json=body, timeout=90)
     if r.status_code == 429:
         raise RateLimited(r.headers.get("retry-after", "?"))
-    r.raise_for_status()
-    text = r.json()["choices"][0]["message"]["content"]
-    return json.loads(text)
+    if r.status_code != 200:
+        raise RuntimeError(f"HTTP {r.status_code}: {r.text[:300]!r}")
+    try:
+        text = r.json()["choices"][0]["message"]["content"]
+    except Exception:
+        raise RuntimeError(f"unexpected answer (HTTP {r.status_code}, "
+                           f"{r.headers.get('content-type')}): {r.text[:300]!r}")
+    return parse_json(text)
+
+
+def parse_json(text: str) -> dict:
+    """Read the model's JSON, also when it is wrapped in ```json fences or extra text."""
+    t = (text or "").strip()
+    if t.startswith("```"):
+        t = t.strip("`")
+        t = t[4:] if t.lower().startswith("json") else t
+    try:
+        return json.loads(t)
+    except json.JSONDecodeError:
+        start, end = t.find("{"), t.rfind("}")
+        if start != -1 and end > start:
+            return json.loads(t[start:end + 1])
+        raise RuntimeError(f"model did not return JSON: {text[:300]!r}")
 
 
 class RateLimited(Exception):
