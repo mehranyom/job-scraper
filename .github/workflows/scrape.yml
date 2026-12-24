@@ -10,6 +10,9 @@ on:
       linkedin_results:
         description: "LinkedIn results per combined search (use 100 for a backfill)"
         default: "20"
+      ai_max:
+        description: "Postings to read with the free LLM this run (about 150 a day allowed)"
+        default: "6"
   # Backup in case cron-job.org is down: GitHub's own hourly schedule (often late).
   schedule:
     - cron: "17 * * * *"
@@ -18,6 +21,11 @@ on:
 concurrency:
   group: scrape
   cancel-in-progress: false
+
+# models: read lets the job use GitHub Models (free LLM) with its own GITHUB_TOKEN.
+permissions:
+  contents: read
+  models: read
 
 jobs:
   scrape:
@@ -53,6 +61,18 @@ jobs:
           --hours-old ${{ inputs.hours_old || '3' }}
           --linkedin-results ${{ inputs.linkedin_results || '20' }}
           --sites linkedin indeed
+
+      - name: AI extraction (requirements, tools, tasks, benefits)
+        # Free GitHub Models: about 150 calls a day, so a few postings per run.
+        # If the model is down or the free limit is hit, the run still saves the scrape.
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          python enrich_jobs.py
+          --jobs data/jobs.csv
+          --out data/jobs_ai.csv
+          --max ${{ inputs.ai_max || '6' }}
 
       - name: Save jobs.csv to the data repo
         working-directory: data

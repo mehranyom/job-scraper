@@ -81,3 +81,24 @@ bash schedule/uninstall.sh      # to stop
 Each scheduled run looks only at postings from the last 2 hours, so it sends few requests, and shows a Mac notification when it finds new postings. The output goes to `logs/scrape.log`. The Mac has to be awake for it to run.
 
 If `logs/launchd.err` says "Operation not permitted", macOS is blocking background access to the Desktop. Either move the `job-hunt` folder out of Desktop (for example to your home folder) and run `install.sh` again, or give `/bin/bash` Full Disk Access in System Settings > Privacy & Security.
+
+## AI extraction (free, GitHub Models)
+
+After each scrape, `enrich_jobs.py` sends a few new job descriptions to a free LLM
+(GitHub Models, `openai/gpt-4.1-mini`) and saves what it finds in `jobs_ai.csv`
+in the data repo, one row per `job_url`:
+
+summary, role type, seniority, years of experience, education, languages,
+must-have and nice-to-have requirements, **skills with the tools behind each one**
+(tools the posting doesn't name are marked "(typical)"), tasks, benefits, salary,
+contract, work mode, location, start/duration, how to apply, and red flags.
+
+`jobs_enriched.csv` is `jobs.csv` with those columns joined on, ready to open in Excel.
+
+- No API key needed: the workflow's own `GITHUB_TOKEN` is used, thanks to
+  `permissions: models: read` in the workflow.
+- The free tier allows roughly 150 calls a day, so each run handles 6 postings
+  (internships and the newest first). The backlog clears over a few days.
+- If the free limit is reached or the model is down, the step stops quietly and
+  the scrape is still saved.
+- Run it locally: `GITHUB_TOKEN=<a PAT with models access> python enrich_jobs.py --jobs jobs.csv --out jobs_ai.csv`
