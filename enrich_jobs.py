@@ -7,14 +7,17 @@ skill), tasks, benefits, salary, contract, work mode, languages and more.
 Results go to jobs_ai.csv (one row per job_url), plus jobs_enriched.csv,
 which is jobs.csv with the AI columns joined on.
 
-The LLM is GitHub Models, which is free inside GitHub Actions: the workflow's
-own GITHUB_TOKEN is enough (the job needs `permissions: models: read`).
-Free limits are small (roughly 15 requests a minute and 150 a day for the
-smaller models), so each run handles only a few postings, newest first.
+The LLM is any OpenAI-compatible free API, chosen with LLM_PROVIDER:
+  gemini      Google AI Studio (default): free key at aistudio.google.com/apikey
+  groq        Groq: free key at console.groq.com/keys (about 100 calls a day)
+  openrouter  OpenRouter ":free" models (about 50 calls a day)
+The key goes in the LLM_API_KEY secret. LLM_MODEL picks a model; if it is not
+set, the script asks the provider for its model list and takes a small, fast one.
+(GitHub Models, the first choice, was retired by GitHub in July 2026.)
+Each run handles only a few postings, newest first, to stay inside free limits.
 
 Usage:
-    python enrich_jobs.py --jobs data/jobs.csv --out data/jobs_ai.csv --max 6
-    GITHUB_TOKEN=... python enrich_jobs.py ...       # run locally with a PAT
+    LLM_API_KEY=... python enrich_jobs.py --jobs data/jobs.csv --out data/jobs_ai.csv --max 6
 """
 
 from __future__ import annotations
@@ -30,8 +33,18 @@ from pathlib import Path
 import pandas as pd
 import requests
 
-ENDPOINT = "https://models.github.ai/inference/chat/completions"
-DEFAULT_MODEL = "openai/gpt-4.1-mini"
+PROVIDERS = {
+    "gemini": "https://generativelanguage.googleapis.com/v1beta/openai",
+    "groq": "https://api.groq.com/openai/v1",
+    "openrouter": "https://openrouter.ai/api/v1",
+}
+# When LLM_MODEL is not set: the first available model whose id contains one of
+# these (checked in order), so the script keeps working when providers rename models.
+PREFERRED = {
+    "gemini": ["flash-lite", "flash"],
+    "groq": ["gpt-oss-120b", "gpt-oss-20b", "llama"],
+    "openrouter": [":free"],
+}
 MAX_DESC_CHARS = 9000  # long descriptions are cut, the important parts come first
 
 # Columns written to jobs_ai.csv, in this order. List fields are joined with " | ".
@@ -93,8 +106,25 @@ Return exactly this JSON object:
 }"""
 
 
-def call_model(description: str, title: str, company: str, token: str, model: str) -> dict:
-    """Send one posting to GitHub Models and return the parsed JSON answer."""
+def pick_model(base: str, provider: str, key: str) -> str:
+    """Ask the provider which models exist and take the preferred kind."""
+    r = requests.get(f"{base}/models", headers={"Authorization": f"Bearer {key}"}, timeout=30)
+    if r.status_code != 200:
+        raise RuntimeError(f"could not list models: HTTP {r.status_code}: {r.text[:300]!r}")
+    ids = [m.get("id", "") for m in r.json().get("data", [])]
+    ids = [i.split("/", 1)[1] if provider == "gemini" and i.startswith("models/") else i for i in ids]
+    usable = [i for i in ids if not any(w in i for w in ("embedding", "tts", "image", "audio", "live", "whisper", "guard"))]
+    for want in PREFERRED.get(provider, []):
+        hits = sorted((i for i in usable if want in i and "preview" not in i and "exp" not in i), reverse=True)
+        if hits:
+            return hits[0]
+    if usable:
+        return usable[0]
+    raise RuntimeError("the provider returned no usable models")
+
+
+def call_model(description: str, title: str, company: str, key: str, model: str, base: str) -> dict:
+    """Send one posting to the LLM and return the parsed JSON answer."""
     user = f"Job title: {title}\nCompany: {company}\n\nPosting:\n{description[:MAX_DESC_CHARS]}"
     body = {
         "model": model,
@@ -105,12 +135,11 @@ def call_model(description: str, title: str, company: str, token: str, model: st
         "temperature": 0,
         "response_format": {"type": "json_object"},
     }
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/json",
-        "Content-Type": "application/json",
-    }
-    r = requests.post(ENDPOINT, headers=headers, json=body, timeout=90)
+    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+    r = requests.post(f"{base}/chat/completions", headers=headers, json=body, timeout=120)
+    if r.status_code == 400 and "response_format" in r.text:
+        body.pop("response_format")  # some models don't support JSON mode; the prompt still asks for JSON
+        r = requests.post(f"{base}/chat/completions", headers=headers, json=body, timeout=120)
     if r.status_code == 429:
         raise RateLimited(r.headers.get("retry-after", "?"))
     if r.status_code != 200:
@@ -199,14 +228,18 @@ def main() -> int:
     p.add_argument("--out", default="jobs_ai.csv")
     p.add_argument("--enriched", default=None, help="also write jobs.csv + AI columns here (default: next to --out)")
     p.add_argument("--max", type=int, default=6, help="postings to process this run (free limit ~150/day)")
-    p.add_argument("--model", default=os.environ.get("LLM_MODEL", DEFAULT_MODEL))
-    p.add_argument("--pause", type=float, default=4.5, help="seconds between calls (free limit ~15/min)")
+    p.add_argument("--provider", default=os.environ.get("LLM_PROVIDER") or "gemini", choices=sorted(PROVIDERS))
+    p.add_argument("--model", default=os.environ.get("LLM_MODEL") or "", help="default: picked from the provider's list")
+    p.add_argument("--pause", type=float, default=7, help="seconds between calls (free limits are ~10-15/min)")
     args = p.parse_args()
 
-    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_MODELS_TOKEN")
-    if not token:
-        print("No GITHUB_TOKEN: skipping AI extraction.")
+    key = os.environ.get("LLM_API_KEY", "").strip()
+    if not key:
+        print("No LLM_API_KEY secret: skipping AI extraction.")
         return 0
+    base = PROVIDERS[args.provider]
+    model = args.model or pick_model(base, args.provider, key)
+    print(f"Provider: {args.provider}, model: {model}")
 
     jobs = pd.read_csv(args.jobs, dtype=str)
     out = Path(args.out)
@@ -217,8 +250,8 @@ def main() -> int:
     rows, failed = [], 0
     for _, job in todo.head(args.max).iterrows():
         try:
-            data = call_model(job["description"], job.get("title", ""), job.get("company", ""), token, args.model)
-            rows.append(to_row(job["job_url"], data, args.model))
+            data = call_model(job["description"], job.get("title", ""), job.get("company", ""), key, model, base)
+            rows.append(to_row(job["job_url"], data, f"{args.provider}/{model}"))
             print(f"  ok   {job.get('company', '')} | {job.get('title', '')}")
         except RateLimited as e:
             print(f"  free limit reached (retry after {e}s): stopping, the rest waits for the next run.")

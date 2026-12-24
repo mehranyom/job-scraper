@@ -82,11 +82,10 @@ Each scheduled run looks only at postings from the last 2 hours, so it sends few
 
 If `logs/launchd.err` says "Operation not permitted", macOS is blocking background access to the Desktop. Either move the `job-hunt` folder out of Desktop (for example to your home folder) and run `install.sh` again, or give `/bin/bash` Full Disk Access in System Settings > Privacy & Security.
 
-## AI extraction (free, GitHub Models)
+## AI extraction (free LLM)
 
 After each scrape, `enrich_jobs.py` sends a few new job descriptions to a free LLM
-(GitHub Models, `openai/gpt-4.1-mini`) and saves what it finds in `jobs_ai.csv`
-in the data repo, one row per `job_url`:
+and saves what it finds in `jobs_ai.csv` in the data repo, one row per `job_url`:
 
 summary, role type, seniority, years of experience, education, languages,
 must-have and nice-to-have requirements, **skills with the tools behind each one**
@@ -95,10 +94,14 @@ contract, work mode, location, start/duration, how to apply, and red flags.
 
 `jobs_enriched.csv` is `jobs.csv` with those columns joined on, ready to open in Excel.
 
-- No API key needed: the workflow's own `GITHUB_TOKEN` is used, thanks to
-  `permissions: models: read` in the workflow.
-- The free tier allows roughly 150 calls a day, so each run handles 6 postings
-  (internships and the newest first). The backlog clears over a few days.
-- If the free limit is reached or the model is down, the step stops quietly and
-  the scrape is still saved.
-- Run it locally: `GITHUB_TOKEN=<a PAT with models access> python enrich_jobs.py --jobs jobs.csv --out jobs_ai.csv`
+Setup (once):
+1. Get a free Gemini API key at https://aistudio.google.com/apikey (no card needed).
+2. In this repo: Settings > Secrets and variables > Actions > New repository secret,
+   name `LLM_API_KEY`, value = the key.
+3. Optional variables (same page, Variables tab): `LLM_PROVIDER` = `gemini` (default),
+   `groq` or `openrouter`; `LLM_MODEL` to force a model. Without `LLM_MODEL` the script
+   picks a small, fast model from the provider's list.
+
+Each run handles 6 postings (newest first). If the free limit is reached or the model
+is down, the step stops quietly and the scrape is still saved.
+GitHub Models, the first choice, was retired by GitHub in July 2026.
